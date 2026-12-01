@@ -21,6 +21,16 @@ printed as PROBLEM at the end, and the package's numbers are then not to be used
 PROVISIONAL while anything is undecided (a job not finished, a machinery stop not yet re-run, a replacement not yet
 run); it is run again after every re-run, and the result is the first output with nothing undecided (A2.9).
 Energies in kcal/mol (Eh x 627.5094740631) unless stated.
+
+SP_AMENDMENT4.txt (1 December 2026, written after this script's first output, results dc5e381) changes two things here
+and nothing else:
+  A4.2  a machinery stop in a job of the B_sp chain is re-run from that job, once: the stopped job's step folders are
+        renamed with _stop1 and that job and the jobs waiting on it are run again; the steps that passed before it stay.
+        A second machinery stop in the chain of a frame so re-run is a failure of the frame (as A1.5 counts a second stop
+        of a run folder). A run folder renamed whole (A1.5's form) is still recognised.
+  A4.3  a job listed in LEFT_QUEUE.txt is a machinery stop whether or not its job output exists (a job that vanished
+        without writing its .pbs.out was otherwise read as "not started" and never decided).
+Outside the chain A2.2's rule is unchanged, and so is every number this script computes.
 """
 import contextlib, io, math, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # spa_report.py and spa_package_stats.py beside this file
@@ -44,6 +54,7 @@ CLAEYSSENS = (11.3, 1.8)            # Claeyssens et al. 2011, Table 2, BsCM, B3L
                                     #   average of 16 potential-energy profiles, with the sd of the 16 pathways
 T_RYDE = 300.0                      # K: Ryde 2017's Table 2 is computed at 300 K (A2.3)
 STOP1 = "_stop1"
+A4 = "SP_AMENDMENT4.txt"
 
 def quiet_report(rd):
     buf = io.StringIO()
@@ -78,12 +89,19 @@ def step_state(rd, R, s):
         return ("INPUT" if any("input error" in l.lower() for l in fails) else "STOP"), w
     if st == "running, or ended without its last line" and job in left_queue(rd):
         return "STOP", "%s: %s left the queue without its last line and without a record (LEFT_QUEUE.txt; A2.2)" % (s, job)
+    if st == "not started" and job in left_queue(rd):
+        return "STOP", ("%s: %s left the queue without a job output and without a record (LEFT_QUEUE.txt; A2.2, %s A4.3)"
+                        % (s, job, A4))
     return "WAIT", "%s: %s %s (if qstat no longer lists it, the collection bundle records it in LEFT_QUEUE.txt and it is a"\
                    " machinery stop, A2.2)" % (s, job, st)
+def rerun_a4(rd):
+    """the chain steps whose folder was renamed with _stop1 under SP_AMENDMENT4.txt A4.2 (the frame has had its re-run)"""
+    return [c for c in CHAIN if os.path.isdir(os.path.join(rd, c + STOP1))]
 def classify(rd, R, s, level):
     """one step's state for the package: pass, failed, stopped (a machinery stop, not decided), not finished.
-    level "folder": a chain step, re-run with its whole run folder (A1.5); level "step": a step outside the chain,
-    re-run with the job that depends on it (A2.2)"""
+    level "folder": a chain step, re-run from its job with the jobs waiting on it (SP_AMENDMENT4.txt A4.2; A1.5's
+    whole-folder re-run is still recognised); level "step": a step outside the chain, re-run with the job that depends
+    on it (A2.2)"""
     st, w = step_state(rd, R, s)
     if st == "PASS": return "pass", ""
     if st == "FAIL": return "failed", w
@@ -93,8 +111,11 @@ def classify(rd, R, s, level):
     if st == "STOP":
         if level == "folder":
             if os.path.isdir(rd + STOP1): return "failed", "a second machinery stop, after %s%s: %s" % (os.path.basename(rd), STOP1, w)
-            return "stopped", ("machinery stop, not decided (A1.5: rename the run folder to %s%s, generate it again, resubmit"
-                               " once): %s" % (os.path.basename(rd), STOP1, w))
+            kept = rerun_a4(rd)
+            if kept: return "failed", "a second machinery stop, after the re-run of %s A4.2 (%s): %s" % (
+                A4, ", ".join(c + STOP1 for c in kept), w)
+            return "stopped", ("machinery stop, not decided (%s A4.2: rename the stopped job's step folders with %s, re-run"
+                               " that job and the jobs waiting on it once): %s" % (A4, STOP1, w))
         if os.path.isdir(os.path.join(rd, s + STOP1)):
             return "failed", "a second machinery stop, after %s%s: %s" % (s, STOP1, w)
         return "stopped", ("machinery stop, not decided (A2.2: rename %s and its job's output with %s, re-run that job and"
@@ -109,9 +130,10 @@ def frame(rd):
     """everything the package reports for one run folder"""
     out = {"folder": os.path.basename(rd), "state": "absent", "why": "run folder not present", "failed_step": None,
            "B_sp": None, "B_eff": None, "r0_used": None, "r0_note": "", "dR0": None, "ts_minus_r0": None,
-           "dE_rxn": None, "imag": None, "lower_bound": None, "pairs": {}, "notes": []}
+           "dE_rxn": None, "imag": None, "lower_bound": None, "pairs": {}, "notes": [], "rerun": []}
     for s in ALT: out["cycles_" + s] = None; out["pass_" + s] = False; out["lastdE_" + s] = None
     if not os.path.isdir(rd): return out
+    out["rerun"] = rerun_a4(rd)
     R = quiet_report(rd)
     for s in ALT:
         out["cycles_" + s] = int(R[s]["cycles"]) if R[s].get("cycles") else (cycles_run(rd, s) or None)
@@ -284,8 +306,8 @@ def main(sd, bands_path, tsv=None):
     ci = dict((f, frame(os.path.join(sd, "f%s_r%d_ci_a1" % (f, RADIUS)))) for f in frames)
     for f in frames: md[f]["band_image0"], md[f]["band_klow"] = float(B[f]["barrier_image0"]), float(B[f]["barrier_klow"])
     print("=" * 120)
-    print("SP PACKAGE (SP_AMENDMENT2.txt): %d frames at %d A, S = md; surroundings check frames %s with S = ci" % (
-        len(frames), RADIUS, ", ".join(SURR_FRAMES)))
+    print("SP PACKAGE (SP_AMENDMENT2.txt; machinery stops in the B_sp chain as %s): %d frames at %d A, S = md;"
+          " surroundings check frames %s with S = ci" % (A4, len(frames), RADIUS, ", ".join(SURR_FRAMES)))
     print("per frame: state; B_sp = E(TS) - E(R_IRC); B_eff = E(TS) - min(E(R_IRC), E(R0)) (R0 only when it passed and its"
           " frequencies show a minimum); dR0 = E(R0) - E(R_IRC); dE_rxn; TS imaginary mode (cm-1); alternation cycles of"
           " TS / R_IRC / P_IRC / R0; the band's barrier_image0 and barrier_klow (c4_bands.tsv, descriptive)")
@@ -300,6 +322,8 @@ def main(sd, bands_path, tsv=None):
     for f in frames:
         m = md[f]
         if m["state"] != "complete": print("  %s %s: %s" % (f, m["state"], m["why"]))
+        if m["rerun"]: print("  %s: re-run under %s A4.2 after a machinery stop in the B_sp chain; the stopped job's folders"
+                             " are kept as %s" % (f, A4, ", ".join(c + STOP1 for c in m["rerun"])))
         for n_ in m["notes"]: print("  %s (outside the B_sp chain): %s" % (f, n_))
         if m["r0_note"]: print("  %s: %s" % (f, m["r0_note"]))
     comp = [f for f in frames if md[f]["state"] == "complete"]
@@ -410,8 +434,8 @@ def main(sd, bands_path, tsv=None):
                 "dR0", "ts_minus_r0", "dE_rxn", "ts_imag_cm1"] + ["cycles_" + s for s in ALT] + \
                ["last_core_change_" + s for s in ALT] + ["p_irc_state", "r0_state", "band_barrier_image0", "band_barrier_klow"]
         with open(tsv, "x") as fh:
-            fh.write("# spa_package.py %s %s (SP_AMENDMENT2.txt); kcal/mol; %s\n" % (
-                sd, bands_path, "PROVISIONAL" if undecided else "FINAL"))
+            fh.write("# spa_package.py %s %s (SP_AMENDMENT2.txt, %s); kcal/mol; %s\n" % (
+                sd, bands_path, A4, "PROVISIONAL" if undecided else "FINAL"))
             fh.write("\t".join(cols) + "\n")
             rowsets = [(f, "md", md[f]) for f in frames] + [(f, "ci", ci[f]) for f in frames
                                                             if f in SURR_FRAMES or ci[f]["state"] != "absent"]
