@@ -15,7 +15,10 @@ Reaction energy (P - R) = -13.15 kcal/mol
 ## Verification (freq, NumFreq on the 102-atom active region, 612 displacements each)
 Reactant : ORCA TERMINATED NORMALLY, 612/612, 0 imaginary modes -> true minimum
 Product  : ORCA TERMINATED NORMALLY, 612/612, 0 imaginary modes -> true minimum
-TS       : one imaginary mode, -313.30 cm-1 (transition vector); IRC connects R and P
+TS       : one imaginary mode, -313.07 cm-1 (transition vector; the converged TS's final NumFreq); IRC connects R and P
+           [Corrected 1 Dec 2026 under SP_AMENDMENT2.txt A2.8 (results repo, 05_qmmm/24_sp_barriers/): this line read
+           -313.30 cm-1, which with -18.65 cm-1 is the starting Hessian printed before cycle 1, not the converged TS
+           (SP_PLAN.txt; audit item A7; results 05_qmmm/18c_reduced_region/ts_frequencies_summary.txt).]
 All three in the SAME 102-atom reduced region on the SAME frozen bulk (consistent-region).
 
 ## Cross-validation (barrier, kcal/mol)
